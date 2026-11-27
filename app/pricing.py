@@ -33,9 +33,11 @@ def price(cart, rules, version=1, visits=0, blocked=()):
     # --------------------------------------------------
 
     units = []
+    line_ids = []
 
-    for line in cart:
+    for line_index, line in enumerate(cart):
         for j in range(line["quantity"]):
+            line_ids.append(line_index)
             units.append((
                 line["sku"],
                 line.get("category", ""),
@@ -45,6 +47,20 @@ def price(cart, rules, version=1, visits=0, blocked=()):
 
     prices = [u[2] for u in units]
     total = sum(prices)
+
+    def discount_parts(rule, ids, amount, remaining):
+        # Order discounts are apportioned to lines first, then units.
+        if rule["type"] not in ("threshold", "nth_visit", "once_30_days"):
+            return allocate(amount, [remaining[i] for i in ids])
+        groups = {}
+        for i in ids:
+            groups.setdefault(line_ids[i], []).append(i)
+        buckets = list(groups.values())
+        shares = allocate(amount, [sum(remaining[i] for i in b) for b in buckets])
+        by_unit = {}
+        for bucket, share in zip(buckets, shares):
+            by_unit.update(zip(bucket, allocate(share, [remaining[i] for i in bucket])))
+        return [by_unit[i] for i in ids]
 
     candidates = []
     reasons = {}
@@ -351,10 +367,7 @@ def price(cart, rules, version=1, visits=0, blocked=()):
             continue
 
         # Allocate the discount across selected units.
-        parts = allocate(
-            actual,
-            [remaining[i] for i in ids]
-        )
+        parts = discount_parts(r, ids, actual, remaining)
 
         rem = list(remaining)
 
@@ -398,10 +411,7 @@ def price(cart, rules, version=1, visits=0, blocked=()):
             sum(remaining[i] for i in ids)
         )
 
-        parts = allocate(
-            actual,
-            [remaining[i] for i in ids]
-        )
+        parts = discount_parts(r, ids, actual, remaining)
 
         for i, d in zip(ids, parts):
             remaining[i] -= d

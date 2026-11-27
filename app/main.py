@@ -74,7 +74,7 @@ def redeem(body:Redeem):
         result={'claimed':claimed,**result}
         c.execute('INSERT INTO orders VALUES (%s,%s)',(body.quote_id,Jsonb(result)))
     return result
-@app.post('/returns')
+@app.post('/returns', responses={404: {'description': 'Order not found'}, 409: {'description': 'Too many returned units'}})
 def refund(body:Return):
     with db() as c:
         row=c.execute('SELECT result FROM orders WHERE quote_id=%s FOR UPDATE',(body.quote_id,)).fetchone()
