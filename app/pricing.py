@@ -11,6 +11,8 @@ def allocate(amount, weights):
 
     if not total:
         return [0] * len(weights)
+    if len(weights) == 1:
+        return [amount]
 
     out = [amount * w // total for w in weights]
 
@@ -26,7 +28,15 @@ def allocate(amount, weights):
     return out
 
 
+class CompiledRules(tuple):
+    """Sorted immutable-version rule sequence (rule dictionaries are read-only by convention)."""
+    def __new__(cls, rules):
+        return super().__new__(cls, sorted(rules, key=lambda r: r["id"]))
+
+
 def price(cart, rules, version=1, visits=0, blocked=()):
+    if not isinstance(rules, CompiledRules):
+        rules = CompiledRules(rules)
 
     # --------------------------------------------------
     # STEP 1: Expand cart lines into individual units
@@ -77,7 +87,7 @@ def price(cart, rules, version=1, visits=0, blocked=()):
     # STEP 2: Generate eligible promotion candidates
     # --------------------------------------------------
 
-    for r in sorted(rules, key=lambda r: r["id"]):
+    for r in rules:
 
         rid = r["id"]
         kind = r["type"]
@@ -105,6 +115,10 @@ def price(cart, rules, version=1, visits=0, blocked=()):
         # Order threshold validation
         if kind == "threshold" and total < r["threshold"]:
             reasons[rid] = "threshold_not_met"
+            continue
+
+        if kind in ("percentage", "fixed") and not eligible:
+            reasons[rid] = "not_eligible"
             continue
 
         options = []
@@ -440,7 +454,7 @@ def price(cart, rules, version=1, visits=0, blocked=()):
 
     rejected = []
 
-    for r in sorted(rules, key=lambda r: r["id"]):
+    for r in rules:
 
         if r["id"] in selected_rules:
             continue

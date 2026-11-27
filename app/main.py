@@ -1,13 +1,14 @@
-import os, uuid
+import os, uuid, json, time
 from datetime import datetime, timezone, timedelta
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 from threading import Lock
 from collections import OrderedDict
 from psycopg_pool import ConnectionPool
 from psycopg.types.json import Jsonb
-from app.pricing import price
+from app.pricing import price, CompiledRules
 from app.validation import validate_rules
 
 DSN=os.getenv('DATABASE_URL','postgresql://pricing:pricing@localhost:5432/pricing')
@@ -35,7 +36,7 @@ def version_rules(c, version):
         if version in cache:
             cache.move_to_end(version)
             return cache[version]
-        rules = tuple(sorted(c.execute('SELECT rules FROM versions WHERE id=%s', (version,)).fetchone()[0], key=lambda r: r['id']))
+        rules = CompiledRules(c.execute('SELECT rules FROM versions WHERE id=%s', (version,)).fetchone()[0])
         cache[version] = rules
         if len(cache) > 32:
             cache.popitem(last=False)
@@ -73,16 +74,30 @@ def publish(body:Publish):
     return {'version':v}
 @app.post('/quotes')
 def quote(body:Cart):
+    started=time.perf_counter()
     cart=[l.model_dump() for l in body.lines]; now=datetime.now(timezone.utc)
     with db() as c:
-        v=c.execute('SELECT id FROM versions ORDER BY id DESC LIMIT 1').fetchone()[0]
+        v,blocked=c.execute(
+            "SELECT (SELECT id FROM versions ORDER BY id DESC LIMIT 1), "
+            "ARRAY(SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s)",
+            (body.customer,now-timedelta(days=30))).fetchone()
         rules=version_rules(c,v)
-        blocked=[r[0] for r in c.execute('SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s',(body.customer,now-timedelta(days=30)))]
+    snapshot=time.perf_counter()
     result=price(cart,rules,v,body.visits,blocked); q=str(uuid.uuid4())
+    priced=time.perf_counter()
     context={'cart':cart,'visits':body.visits,'blocked':blocked,'customer':body.customer}
+    # Serialize once for the audit record; reuse the same JSON for the response.
+    encoded=json.dumps(result,ensure_ascii=False,separators=(',',':'))
+    payload='{"id":'+json.dumps(q)+','+encoded[1:]
+    serialized=time.perf_counter()
     with db() as c:
-        c.execute('INSERT INTO quotes VALUES (%s,%s,%s,%s)',(q,v,Jsonb(context),Jsonb(result)))
-    return {'id':q,**result}
+        c.execute('INSERT INTO quotes VALUES (%s,%s,%s,%s::jsonb)',(q,v,Jsonb(context),encoded))
+    persisted=time.perf_counter()
+    timing=', '.join(f'{name};dur={(end-begin)*1000:.3f}' for name,begin,end in (
+        ('snapshot',started,snapshot),('pricing',snapshot,priced),
+        ('serialize',priced,serialized),('persist',serialized,persisted)))
+    return Response(payload,media_type='application/json',headers={'Server-Timing':timing})
+
 def load(c,q):
     row=c.execute('SELECT q.version,q.context,q.result FROM quotes q WHERE q.id=%s',(q,)).fetchone()
     if not row: raise HTTPException(404,'quote not found')
