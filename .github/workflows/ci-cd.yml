@@ -1,0 +1,79 @@
+
+name: Aptos Promotion Engine CI-CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-deliver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      COMPOSE_PROJECT_NAME: aptos-ci
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker images
+        run: docker compose build
+
+      - name: Start application and database
+        run: docker compose up -d
+
+      - name: Verify API replica 1
+        run: |
+          curl --fail --retry 30 \
+            --retry-delay 2 \
+            --retry-all-errors \
+            http://localhost:8001/health
+
+      - name: Verify API replica 2
+        run: |
+          curl --fail --retry 30 \
+            --retry-delay 2 \
+            --retry-all-errors \
+            http://localhost:8002/health
+
+      - name: Run automated tests
+        run: |
+          docker compose exec -T api1 \
+            python -m pytest -v
+
+      - name: Scan Docker image
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: aptos-ci-api1
+          format: table
+          severity: CRITICAL
+          exit-code: '1'
+
+      - name: Package tested Docker image
+        if: github.event_name == 'push'
+        run: |
+          docker save aptos-ci-api1 \
+            | gzip > aptos-promotion-engine.tar.gz
+
+      - name: Upload tested application
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aptos-promotion-engine
+          path: aptos-promotion-engine.tar.gz
+          retention-days: 7
+
+      - name: Display logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Cleanup Docker containers
+        if: always()
+        run: docker compose down -v
