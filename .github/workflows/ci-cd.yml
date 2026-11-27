@@ -43,10 +43,13 @@ jobs:
             --retry-all-errors \
             http://localhost:8002/health
 
-      - name: Run automated tests
+      - name: Run unit and integration tests
         run: |
-          docker compose exec -T api1 \
-            python -m pytest -v
+          docker compose exec -T \
+            -e RUN_INTEGRATION=1 \
+            -e API1_URL=http://api1:8000 \
+            -e API2_URL=http://api2:8000 \
+            api1 python -m pytest -v
 
       - name: Scan Docker image
         uses: aquasecurity/trivy-action@v0.36.0
