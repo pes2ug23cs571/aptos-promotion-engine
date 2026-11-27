@@ -62,8 +62,10 @@ def replay(q:str):
 @app.post('/redeem')
 def redeem(body:Redeem):
     with db() as c:
-        v,ctx,old,rules=load(c,body.quote_id); customer=ctx['customer']; now=datetime.now(timezone.utc)
+        v,ctx,old,rules=load(c,body.quote_id); customer=ctx['customer']
         c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(customer,))
+        # Measure the eligibility window after acquiring the customer lock.
+        now=datetime.now(timezone.utc)
         existing=c.execute('SELECT result FROM orders WHERE quote_id=%s',(body.quote_id,)).fetchone()
         if existing: return existing[0]
         blocked=[r[0] for r in c.execute('SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s',(customer,now-timedelta(days=30)))]
