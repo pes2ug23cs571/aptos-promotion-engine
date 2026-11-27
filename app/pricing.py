@@ -62,6 +62,14 @@ def price(cart, rules, version=1, visits=0, blocked=()):
             by_unit.update(zip(bucket, allocate(share, [remaining[i] for i in bucket])))
         return [by_unit[i] for i in ids]
 
+    # Build cart-unit indexes once instead of scanning units for every rule.
+    by_sku, by_category, by_pair = {}, {}, {}
+    for i, (sku, category, _, _) in enumerate(units):
+        by_sku.setdefault(sku, []).append(i)
+        by_category.setdefault(category, []).append(i)
+        by_pair.setdefault((sku, category), []).append(i)
+    all_ids = tuple(range(len(units)))
+    blocked = set(blocked)
     candidates = []
     reasons = {}
 
@@ -74,17 +82,15 @@ def price(cart, rules, version=1, visits=0, blocked=()):
         rid = r["id"]
         kind = r["type"]
 
-        eligible = tuple(
-            i for i, u in enumerate(units)
-            if (
-                not r.get("sku")
-                or u[0] == r["sku"]
-            )
-            and (
-                not r.get("category")
-                or u[1] == r["category"]
-            )
-        )
+        sku, category = r.get("sku"), r.get("category")
+        if sku and category:
+            eligible = tuple(by_pair.get((sku, category), ()))
+        elif sku:
+            eligible = tuple(by_sku.get(sku, ()))
+        elif category:
+            eligible = tuple(by_category.get(category, ()))
+        else:
+            eligible = all_ids
 
         # Customer limit validation
         if rid in blocked:
@@ -216,14 +222,13 @@ def price(cart, rules, version=1, visits=0, blocked=()):
             raise ValueError("unknown rule type")
 
         # Remove duplicate candidates and zero discounts.
+        before = len(candidates)
         for ids, saving in sorted(set(options)):
 
             if saving:
                 candidates.append((r, ids, saving))
 
-        if not any(
-            c[0]["id"] == rid for c in candidates
-        ):
+        if len(candidates) == before:
             reasons[rid] = "not_eligible"
 
     # --------------------------------------------------

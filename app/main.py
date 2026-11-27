@@ -2,14 +2,44 @@ import os, uuid
 from datetime import datetime, timezone, timedelta
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
-import psycopg
+from contextlib import asynccontextmanager
+from threading import Lock
+from collections import OrderedDict
+from psycopg_pool import ConnectionPool
 from psycopg.types.json import Jsonb
 from app.pricing import price
 from app.validation import validate_rules
 
-app=FastAPI(title='Promotion and Pricing Engine')
 DSN=os.getenv('DATABASE_URL','postgresql://pricing:pricing@localhost:5432/pricing')
-def db(): return psycopg.connect(DSN)
+pool = ConnectionPool(DSN, min_size=2, max_size=12, open=False)
+
+@asynccontextmanager
+async def lifespan(app):
+    pool.open(wait=True)
+    try:
+        yield
+    finally:
+        pool.close()
+
+app = FastAPI(title='Promotion and Pricing Engine', lifespan=lifespan)
+
+def db():
+    return pool.connection()
+
+# Versions are immutable; the latest version ID is always read from PostgreSQL.
+cache = OrderedDict()
+cache_lock = Lock()
+
+def version_rules(c, version):
+    with cache_lock:
+        if version in cache:
+            cache.move_to_end(version)
+            return cache[version]
+        rules = tuple(sorted(c.execute('SELECT rules FROM versions WHERE id=%s', (version,)).fetchone()[0], key=lambda r: r['id']))
+        cache[version] = rules
+        if len(cache) > 32:
+            cache.popitem(last=False)
+        return rules
 class Line(BaseModel):
     sku:str=Field(min_length=1)
     category:str=''
@@ -45,16 +75,18 @@ def publish(body:Publish):
 def quote(body:Cart):
     cart=[l.model_dump() for l in body.lines]; now=datetime.now(timezone.utc)
     with db() as c:
-        v,rules=c.execute('SELECT id,rules FROM versions ORDER BY id DESC LIMIT 1').fetchone()
+        v=c.execute('SELECT id FROM versions ORDER BY id DESC LIMIT 1').fetchone()[0]
+        rules=version_rules(c,v)
         blocked=[r[0] for r in c.execute('SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s',(body.customer,now-timedelta(days=30)))]
-        result=price(cart,rules,v,body.visits,blocked); q=str(uuid.uuid4())
-        context={'cart':cart,'visits':body.visits,'blocked':blocked,'customer':body.customer}
+    result=price(cart,rules,v,body.visits,blocked); q=str(uuid.uuid4())
+    context={'cart':cart,'visits':body.visits,'blocked':blocked,'customer':body.customer}
+    with db() as c:
         c.execute('INSERT INTO quotes VALUES (%s,%s,%s,%s)',(q,v,Jsonb(context),Jsonb(result)))
     return {'id':q,**result}
 def load(c,q):
-    row=c.execute('SELECT q.version,q.context,q.result,v.rules FROM quotes q JOIN versions v ON v.id=q.version WHERE q.id=%s',(q,)).fetchone()
+    row=c.execute('SELECT q.version,q.context,q.result FROM quotes q WHERE q.id=%s',(q,)).fetchone()
     if not row: raise HTTPException(404,'quote not found')
-    return row
+    return (*row, version_rules(c,row[0]))
 @app.get('/quotes/{q}/replay')
 def replay(q:str):
     with db() as c: v,ctx,old,rules=load(c,q)
