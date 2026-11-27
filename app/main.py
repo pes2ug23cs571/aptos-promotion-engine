@@ -1,0 +1,84 @@
+import os, uuid
+from datetime import datetime, timezone, timedelta
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+import psycopg
+from psycopg.types.json import Jsonb
+from app.pricing import price
+
+app=FastAPI(title='Promotion and Pricing Engine')
+DSN=os.getenv('DATABASE_URL','postgresql://pricing:pricing@localhost:5432/pricing')
+def db(): return psycopg.connect(DSN)
+class Line(BaseModel):
+    sku:str
+    category:str=''
+    price:int=Field(ge=0)
+    quantity:int=Field(gt=0,le=30)
+class Cart(BaseModel):
+    customer:str='guest'
+    visits:int=Field(default=0,ge=0)
+    lines:list[Line]=Field(min_length=1,max_length=30)
+class Publish(BaseModel):
+    rules:list[dict]
+class Redeem(BaseModel):
+    quote_id:str
+class Return(BaseModel):
+    quote_id:str
+    line:int=Field(ge=0)
+    quantity:int=Field(gt=0)
+@app.get('/health')
+def health():
+    with db() as c: c.execute('SELECT 1')
+    return {'status':'healthy'}
+@app.post('/rules/publish')
+def publish(body:Publish):
+    ids=[r.get('id') for r in body.rules]
+    if None in ids or len(set(ids))!=len(ids): raise HTTPException(422,'unique rule IDs required')
+    with db() as c:
+        c.execute('SELECT pg_advisory_xact_lock(1)')
+        v=c.execute('INSERT INTO versions(rules) VALUES (%s) RETURNING id',(Jsonb(body.rules),)).fetchone()[0]
+    return {'version':v}
+@app.post('/quotes')
+def quote(body:Cart):
+    cart=[l.model_dump() for l in body.lines]; now=datetime.now(timezone.utc)
+    with db() as c:
+        v,rules=c.execute('SELECT id,rules FROM versions ORDER BY id DESC LIMIT 1').fetchone()
+        blocked=[r[0] for r in c.execute('SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s',(body.customer,now-timedelta(days=30)))]
+        result=price(cart,rules,v,body.visits,blocked); q=str(uuid.uuid4())
+        context={'cart':cart,'visits':body.visits,'blocked':blocked,'customer':body.customer}
+        c.execute('INSERT INTO quotes VALUES (%s,%s,%s,%s)',(q,v,Jsonb(context),Jsonb(result)))
+    return {'id':q,**result}
+def load(c,q):
+    row=c.execute('SELECT q.version,q.context,q.result,v.rules FROM quotes q JOIN versions v ON v.id=q.version WHERE q.id=%s',(q,)).fetchone()
+    if not row: raise HTTPException(404,'quote not found')
+    return row
+@app.get('/quotes/{q}/replay')
+def replay(q:str):
+    with db() as c: v,ctx,old,rules=load(c,q)
+    return {'id':q,**price(ctx['cart'],rules,v,ctx['visits'],ctx['blocked'])}
+@app.post('/redeem')
+def redeem(body:Redeem):
+    with db() as c:
+        v,ctx,old,rules=load(c,body.quote_id); customer=ctx['customer']; now=datetime.now(timezone.utc)
+        c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(customer,))
+        existing=c.execute('SELECT result FROM orders WHERE quote_id=%s',(body.quote_id,)).fetchone()
+        if existing: return existing[0]
+        blocked=[r[0] for r in c.execute('SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s',(customer,now-timedelta(days=30)))]
+        result=price(ctx['cart'],rules,v,ctx['visits'],blocked)
+        restricted={r['id'] for r in rules if r['type']=='once_30_days'}
+        claimed=sorted(restricted & {a['rule'] for a in result['trace']['applied']})
+        for rid in claimed: c.execute('INSERT INTO claims VALUES (%s,%s,%s) ON CONFLICT(customer,rule) DO UPDATE SET claimed_at=excluded.claimed_at',(customer,rid,now))
+        result={'claimed':claimed,**result}
+        c.execute('INSERT INTO orders VALUES (%s,%s)',(body.quote_id,Jsonb(result)))
+    return result
+@app.post('/returns')
+def refund(body:Return):
+    with db() as c:
+        row=c.execute('SELECT result FROM orders WHERE quote_id=%s FOR UPDATE',(body.quote_id,)).fetchone()
+        if not row: raise HTTPException(404,'order not found')
+        lines=row[0]['lines']
+        if body.line>=len(lines): raise HTTPException(422,'invalid line')
+        paid=lines[body.line]['unit_paid']; previous=c.execute('SELECT COALESCE(sum(quantity),0) FROM refunds WHERE quote_id=%s AND line=%s',(body.quote_id,body.line)).fetchone()[0]
+        if previous+body.quantity>len(paid): raise HTTPException(409,'too many returned units')
+        amount=sum(paid[previous:previous+body.quantity]); c.execute('INSERT INTO refunds VALUES (%s,%s,%s,%s)',(body.quote_id,body.line,body.quantity,amount))
+    return {'refund':amount}
