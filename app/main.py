@@ -10,6 +10,7 @@ from psycopg_pool import ConnectionPool
 from psycopg.types.json import Jsonb
 from app.pricing import price, CompiledRules
 from app.validation import validate_rules
+from app.simulation import simulate
 
 DSN=os.getenv('DATABASE_URL','postgresql://pricing:pricing@localhost:5432/pricing')
 pool = ConnectionPool(DSN, min_size=2, max_size=12, open=False)
@@ -18,6 +19,11 @@ pool = ConnectionPool(DSN, min_size=2, max_size=12, open=False)
 async def lifespan(app):
     pool.open(wait=True)
     try:
+        # Serialize the additive migration across both replicas.
+        with pool.connection() as c:
+            c.execute("SELECT pg_advisory_xact_lock(12)")
+            c.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS redeemed_at TIMESTAMPTZ")
+            c.execute("CREATE INDEX IF NOT EXISTS orders_redeemed_at_idx ON orders(redeemed_at)")
         yield
     finally:
         pool.close()
@@ -121,7 +127,7 @@ def redeem(body:Redeem):
         claimed=sorted(restricted & {a['rule'] for a in result['trace']['applied']})
         for rid in claimed: c.execute('INSERT INTO claims VALUES (%s,%s,%s) ON CONFLICT(customer,rule) DO UPDATE SET claimed_at=excluded.claimed_at',(customer,rid,now))
         result={'claimed':claimed,**result}
-        c.execute('INSERT INTO orders VALUES (%s,%s)',(body.quote_id,Jsonb(result)))
+        c.execute('INSERT INTO orders(quote_id,result,redeemed_at) VALUES (%s,%s,%s)',(body.quote_id,Jsonb(result),now))
     return result
 @app.post('/returns', responses={404: {'description': 'Order not found'}, 409: {'description': 'Too many returned units'}})
 def refund(body:Return):
@@ -134,3 +140,27 @@ def refund(body:Return):
         if previous+body.quantity>len(paid): raise HTTPException(409,'too many returned units')
         amount=sum(paid[previous:previous+body.quantity]); c.execute('INSERT INTO refunds VALUES (%s,%s,%s,%s)',(body.quote_id,body.line,body.quantity,amount))
     return {'refund':amount}
+
+
+class SimulationRequest(Publish):
+    start: datetime | None = None
+    end: datetime | None = None
+
+
+@app.post('/rules/simulate')
+def simulate_rules(body: SimulationRequest):
+    try:
+        validate_rules(body.rules)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    end = body.end or datetime.now(timezone.utc)
+    start = body.start or end - timedelta(days=7)
+    if start.utcoffset() is None or end.utcoffset() is None or start >= end:
+        raise HTTPException(422, 'Require timezone-aware start < end')
+    with db() as c:
+        c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        rows = c.execute('SELECT o.quote_id,o.redeemed_at,q.context,o.result FROM orders o JOIN quotes q ON q.id=o.quote_id WHERE o.redeemed_at >= %s AND o.redeemed_at < %s', (start,end)).fetchall()
+        prior = c.execute("SELECT q.context->>'customer', r.rule, max(o.redeemed_at) FROM orders o JOIN quotes q ON q.id=o.quote_id CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(o.result->'claimed','[]'::jsonb)) AS r(rule) WHERE o.redeemed_at >= %s AND o.redeemed_at < %s GROUP BY 1,2", (start-timedelta(days=30),start)).fetchall()
+        unknown = c.execute('SELECT count(*) FROM orders WHERE redeemed_at IS NULL').fetchone()[0]
+    return {'start':start.isoformat(), 'end':end.isoformat(), 'undated_orders_excluded':unknown,
+            'draft_version':0, **simulate(rows,body.rules,prior)}
