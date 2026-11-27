@@ -5,17 +5,18 @@ from pydantic import BaseModel, Field
 import psycopg
 from psycopg.types.json import Jsonb
 from app.pricing import price
+from app.validation import validate_rules
 
 app=FastAPI(title='Promotion and Pricing Engine')
 DSN=os.getenv('DATABASE_URL','postgresql://pricing:pricing@localhost:5432/pricing')
 def db(): return psycopg.connect(DSN)
 class Line(BaseModel):
-    sku:str
+    sku:str=Field(min_length=1)
     category:str=''
-    price:int=Field(ge=0)
-    quantity:int=Field(gt=0,le=30)
+    price:int=Field(ge=0,strict=True)
+    quantity:int=Field(gt=0,le=30,strict=True)
 class Cart(BaseModel):
-    customer:str='guest'
+    customer:str=Field(default='guest',min_length=1)
     visits:int=Field(default=0,ge=0)
     lines:list[Line]=Field(min_length=1,max_length=30)
 class Publish(BaseModel):
@@ -32,8 +33,10 @@ def health():
     return {'status':'healthy'}
 @app.post('/rules/publish')
 def publish(body:Publish):
-    ids=[r.get('id') for r in body.rules]
-    if None in ids or len(set(ids))!=len(ids): raise HTTPException(422,'unique rule IDs required')
+    try:
+        validate_rules(body.rules)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     with db() as c:
         c.execute('SELECT pg_advisory_xact_lock(1)')
         v=c.execute('INSERT INTO versions(rules) VALUES (%s) RETURNING id',(Jsonb(body.rules),)).fetchone()[0]
