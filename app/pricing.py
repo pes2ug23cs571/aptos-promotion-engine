@@ -82,6 +82,7 @@ def price(cart, rules, version=1, visits=0, blocked=()):
     blocked = set(blocked)
     candidates = []
     reasons = {}
+    free_choices = {}
 
     # --------------------------------------------------
     # STEP 2: Generate eligible promotion candidates
@@ -172,12 +173,18 @@ def price(cart, rules, version=1, visits=0, blocked=()):
                         ]
                         if len(get_pool) < free_count:
                             continue
-                        b = tuple(sorted(
-                            get_pool, key=lambda i: (prices[i], i)
-                        )[:free_count])
-                        ids = tuple(sorted(a + b))
-                        saving = sum(prices[i] for i in b)
-                        options.append((ids, saving))
+                        # A free unit must be cheapest among units still available
+                        # when this application is selected. Keep alternatives for
+                        # competing non-stackable promotions.
+                        ordered = tuple(sorted(get_pool, key=lambda i: (prices[i], i)))
+                        choices = (combinations(ordered, free_count) if not r.get("stackable", False)
+                                   else [ordered[:free_count]])
+                        for b in choices:
+                            ids = tuple(sorted(a + b))
+                            saving = sum(prices[i] for i in b)
+                            options.append((ids, saving))
+                            if not r.get("stackable", False):
+                                free_choices.setdefault((rid, ids, saving), []).append((ordered, b))
             else:
                 for a in combinations(eligible, x + y):
                     cheapest = sorted(a, key=lambda i: (prices[i], i))[:y]
@@ -283,133 +290,182 @@ def price(cart, rules, version=1, visits=0, blocked=()):
     # exclusivity groups, selected candidates,
     # remaining unit prices
 
-    stack = [
-        (0, 0, 0, {}, (), tuple(prices))
-    ]
+    # Use the fast subset search when order cannot affect eligibility or savings.
+    # Otherwise enumerate application orders, memoizing equivalent states.
+    candidate_bits = [sum(1 << i for i in ids) for _, ids, _ in candidates]
+    order_sensitive = bool(free_choices) or any(
+        r.get("stackable", False) and any(j != k and candidate_bits[j] & candidate_bits[k]
+                                         for k in range(len(candidates)))
+        for j, (r, _, _) in enumerate(candidates))
+    if order_sensitive:
+        pending = [(0, 0, {}, (), tuple(prices))]
+        seen = set()
+        while pending:
+            taken, mask, groups, selected, remaining = pending.pop()
+            state = (taken, remaining)
+            if state in seen:
+                continue
+            seen.add(state)
+            saving = total - sum(remaining)
+            key = tuple(sorted((-candidates[j][0].get("priority", 0), candidates[j][0]["id"], candidates[j][1]) for j in selected))
+            if saving > best or (saving == best and (best_key is None or key < best_key)):
+                best, best_key, chosen = saving, key, selected
+            if saving == total:
+                continue
+            for j in reversed(range(len(candidates))):
+                if taken & (1 << j):
+                    continue
+                r, ids, nominal = candidates[j]
+                bits = candidate_bits[j]
+                nonstack = not r.get("stackable", False)
+                group = r.get("group")
+                if nonstack and mask & bits:
+                    continue
+                if group in groups and groups[group] != r["id"]:
+                    continue
+                # Do not reuse a unit in multiple applications of the same rule.
+                if any(candidates[k][0]["id"] == r["id"] and candidate_bits[k] & bits for k in selected):
+                    continue
+                choices = free_choices.get((r["id"], ids, nominal))
+                if choices and not any(tuple(i for i in pool if not mask & (1 << i))[:len(free)] == free for pool, free in choices):
+                    continue
+                actual = min(nominal, sum(remaining[i] for i in ids))
+                if not actual:
+                    continue
+                rem = list(remaining)
+                for i, d in zip(ids, discount_parts(r, ids, actual, remaining)):
+                    rem[i] -= d
+                pending.append((taken | (1 << j), mask | bits if nonstack else mask,
+                                {**groups, **({group: r["id"]} if group else {})},
+                                selected + (j,), tuple(rem)))
+    else:
+        stack = [
+            (0, 0, 0, {}, (), tuple(prices))
+        ]
 
-    while stack:
+        while stack:
 
-        (
-            pos,
-            saving,
-            mask,
-            groups,
-            selected,
-            remaining
-        ) = stack.pop()
+            (
+                pos,
+                saving,
+                mask,
+                groups,
+                selected,
+                remaining
+            ) = stack.pop()
 
-        # ----------------------------------------------
-        # Branch and Bound pruning
-        # ----------------------------------------------
+            # ----------------------------------------------
+            # Branch and Bound pruning
+            # ----------------------------------------------
 
-        if min(total, saving + suffix[pos]) < best:
-            continue
+            if min(total, saving + suffix[pos]) < best:
+                continue
 
-        # ----------------------------------------------
-        # Base case: All candidates have been considered
-        # ----------------------------------------------
+            # ----------------------------------------------
+            # Base case: All candidates have been considered
+            # ----------------------------------------------
 
-        if pos == len(candidates):
+            if pos == len(candidates):
 
-            key = tuple(
-                sorted(
-                    (
-                        -candidates[j][0].get("priority", 0),
-                        candidates[j][0]["id"],
-                        candidates[j][1]
+                key = tuple(
+                    sorted(
+                        (
+                            -candidates[j][0].get("priority", 0),
+                            candidates[j][0]["id"],
+                            candidates[j][1]
+                        )
+                        for j in selected
                     )
-                    for j in selected
                 )
+
+                # Select maximum saving.
+                # Resolve ties deterministically.
+                if saving > best or (
+                    saving == best
+                    and (
+                        best_key is None
+                        or key < best_key
+                    )
+                ):
+
+                    best = saving
+                    best_key = key
+                    chosen = selected
+
+                continue
+
+            r, ids, nominal = candidates[pos]
+
+            group = r.get("group")
+
+            # Bitmask representing the units used by this promotion.
+            bits = sum(1 << i for i in ids)
+
+            nonstack = not r.get("stackable", False)
+
+            # ----------------------------------------------
+            # Decision 1: Skip current promotion
+            # ----------------------------------------------
+
+            stack.append((
+                pos + 1,
+                saving,
+                mask,
+                groups,
+                selected,
+                remaining
+            ))
+
+            # ----------------------------------------------
+            # Decision 2: Apply current promotion
+            # ----------------------------------------------
+
+            # Prevent overlapping non-stackable promotions.
+            if nonstack and mask & bits:
+                continue
+
+            # Enforce exclusivity groups.
+            if (
+                group
+                and group in groups
+                and groups[group] != r["id"]
+            ):
+                continue
+
+            # Prevent discounts exceeding remaining prices.
+            actual = min(
+                nominal,
+                sum(remaining[i] for i in ids)
             )
 
-            # Select maximum saving.
-            # Resolve ties deterministically.
-            if saving > best or (
-                saving == best
-                and (
-                    best_key is None
-                    or key < best_key
-                )
-            ):
+            if not actual:
+                continue
 
-                best = saving
-                best_key = key
-                chosen = selected
+            # Allocate the discount across selected units.
+            parts = discount_parts(r, ids, actual, remaining)
 
-            continue
+            rem = list(remaining)
 
-        r, ids, nominal = candidates[pos]
+            for i, d in zip(ids, parts):
+                rem[i] -= d
 
-        group = r.get("group")
+            updated_groups = {
+                **groups,
+                **({group: r["id"]} if group else {})
+            }
 
-        # Bitmask representing the units used by this promotion.
-        bits = sum(1 << i for i in ids)
+            updated_mask = (
+                mask | bits if nonstack else mask
+            )
 
-        nonstack = not r.get("stackable", False)
-
-        # ----------------------------------------------
-        # Decision 1: Skip current promotion
-        # ----------------------------------------------
-
-        stack.append((
-            pos + 1,
-            saving,
-            mask,
-            groups,
-            selected,
-            remaining
-        ))
-
-        # ----------------------------------------------
-        # Decision 2: Apply current promotion
-        # ----------------------------------------------
-
-        # Prevent overlapping non-stackable promotions.
-        if nonstack and mask & bits:
-            continue
-
-        # Enforce exclusivity groups.
-        if (
-            group
-            and group in groups
-            and groups[group] != r["id"]
-        ):
-            continue
-
-        # Prevent discounts exceeding remaining prices.
-        actual = min(
-            nominal,
-            sum(remaining[i] for i in ids)
-        )
-
-        if not actual:
-            continue
-
-        # Allocate the discount across selected units.
-        parts = discount_parts(r, ids, actual, remaining)
-
-        rem = list(remaining)
-
-        for i, d in zip(ids, parts):
-            rem[i] -= d
-
-        updated_groups = {
-            **groups,
-            **({group: r["id"]} if group else {})
-        }
-
-        updated_mask = (
-            mask | bits if nonstack else mask
-        )
-
-        stack.append((
-            pos + 1,
-            saving + actual,
-            updated_mask,
-            updated_groups,
-            selected + (pos,),
-            tuple(rem)
-        ))
+            stack.append((
+                pos + 1,
+                saving + actual,
+                updated_mask,
+                updated_groups,
+                selected + (pos,),
+                tuple(rem)
+            ))
 
     # --------------------------------------------------
     # STEP 6: Reconstruct optimal promotion selection

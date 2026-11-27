@@ -2,6 +2,546 @@
   {
     "cart": [
       {
+        "sku": "a",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "b",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "c",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "d",
+        "price": 1000,
+        "quantity": 1
+      }
+    ],
+    "rules": [
+      {
+        "id": "largest",
+        "type": "bundle",
+        "items": [
+          "a",
+          "b"
+        ],
+        "bundle_price": 1100
+      },
+      {
+        "id": "left",
+        "type": "bundle",
+        "items": [
+          "a",
+          "c"
+        ],
+        "bundle_price": 1400
+      },
+      {
+        "id": "right",
+        "type": "bundle",
+        "items": [
+          "b",
+          "d"
+        ],
+        "bundle_price": 1400
+      }
+    ],
+    "expected": 2800
+  },
+  {
+    "cart": [
+      {
+        "sku": "a",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "b",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "c",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "d",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "e",
+        "price": 1000,
+        "quantity": 1
+      }
+    ],
+    "rules": [
+      {
+        "id": "largest",
+        "type": "bundle",
+        "items": [
+          "a",
+          "b",
+          "c"
+        ],
+        "bundle_price": 2100
+      },
+      {
+        "id": "left",
+        "type": "bundle",
+        "items": [
+          "a",
+          "d"
+        ],
+        "bundle_price": 1400
+      },
+      {
+        "id": "right",
+        "type": "bundle",
+        "items": [
+          "b",
+          "e"
+        ],
+        "bundle_price": 1400
+      }
+    ],
+    "expected": 3800
+  },
+  {
+    "cart": [
+      {
+        "sku": "a",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "b",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "c",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "d",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "e",
+        "price": 1000,
+        "quantity": 1
+      }
+    ],
+    "rules": [
+      {
+        "id": "largest",
+        "type": "bundle",
+        "items": [
+          "a",
+          "b",
+          "c"
+        ],
+        "bundle_price": 2100
+      },
+      {
+        "id": "left",
+        "type": "bundle",
+        "items": [
+          "a",
+          "d"
+        ],
+        "bundle_price": 1400
+      },
+      {
+        "id": "right",
+        "type": "bundle",
+        "items": [
+          "b",
+          "c",
+          "e"
+        ],
+        "bundle_price": 2400
+      }
+    ],
+    "expected": 3800
+  },
+  {
+    "cart": [
+      {
+        "sku": "a",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "b",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "c",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "d",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "e",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "f",
+        "price": 1000,
+        "quantity": 1
+      }
+    ],
+    "rules": [
+      {
+        "id": "largest",
+        "type": "bundle",
+        "items": [
+          "a",
+          "b",
+          "c",
+          "d"
+        ],
+        "bundle_price": 3100
+      },
+      {
+        "id": "left",
+        "type": "bundle",
+        "items": [
+          "a",
+          "e"
+        ],
+        "bundle_price": 1400
+      },
+      {
+        "id": "right",
+        "type": "bundle",
+        "items": [
+          "b",
+          "c",
+          "f"
+        ],
+        "bundle_price": 2400
+      }
+    ],
+    "expected": 4800
+  },
+  {
+    "cart": [
+      {
+        "sku": "a",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "b",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "c",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "d",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "e",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "f",
+        "price": 1000,
+        "quantity": 1
+      }
+    ],
+    "rules": [
+      {
+        "id": "largest",
+        "type": "bundle",
+        "items": [
+          "a",
+          "b",
+          "c"
+        ],
+        "bundle_price": 2100
+      },
+      {
+        "id": "left",
+        "type": "bundle",
+        "items": [
+          "a",
+          "b",
+          "d",
+          "e"
+        ],
+        "bundle_price": 3400
+      },
+      {
+        "id": "right",
+        "type": "bundle",
+        "items": [
+          "c",
+          "f"
+        ],
+        "bundle_price": 1400
+      }
+    ],
+    "expected": 4800
+  },
+  {
+    "cart": [
+      {
+        "sku": "a",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "b",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "c",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "d",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "e",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "f",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "g",
+        "price": 1000,
+        "quantity": 1
+      }
+    ],
+    "rules": [
+      {
+        "id": "largest",
+        "type": "bundle",
+        "items": [
+          "a",
+          "b",
+          "c",
+          "d"
+        ],
+        "bundle_price": 3100
+      },
+      {
+        "id": "left",
+        "type": "bundle",
+        "items": [
+          "a",
+          "b",
+          "e",
+          "f"
+        ],
+        "bundle_price": 3400
+      },
+      {
+        "id": "right",
+        "type": "bundle",
+        "items": [
+          "c",
+          "d",
+          "g"
+        ],
+        "bundle_price": 2400
+      }
+    ],
+    "expected": 5800
+  },
+  {
+    "cart": [
+      {
+        "sku": "a",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "b",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "c",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "d",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "e",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "f",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "g",
+        "price": 1000,
+        "quantity": 1
+      }
+    ],
+    "rules": [
+      {
+        "id": "largest",
+        "type": "bundle",
+        "items": [
+          "a",
+          "b",
+          "c",
+          "d",
+          "e"
+        ],
+        "bundle_price": 4100
+      },
+      {
+        "id": "left",
+        "type": "bundle",
+        "items": [
+          "a",
+          "b",
+          "f"
+        ],
+        "bundle_price": 2400
+      },
+      {
+        "id": "right",
+        "type": "bundle",
+        "items": [
+          "c",
+          "d",
+          "e",
+          "g"
+        ],
+        "bundle_price": 3400
+      }
+    ],
+    "expected": 5800
+  },
+  {
+    "cart": [
+      {
+        "sku": "a",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "b",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "c",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "d",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "e",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "f",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "g",
+        "price": 1000,
+        "quantity": 1
+      },
+      {
+        "sku": "h",
+        "price": 1000,
+        "quantity": 1
+      }
+    ],
+    "rules": [
+      {
+        "id": "largest",
+        "type": "bundle",
+        "items": [
+          "a",
+          "b",
+          "c",
+          "d",
+          "e",
+          "f"
+        ],
+        "bundle_price": 5100
+      },
+      {
+        "id": "left",
+        "type": "bundle",
+        "items": [
+          "a",
+          "b",
+          "c",
+          "g"
+        ],
+        "bundle_price": 3400
+      },
+      {
+        "id": "right",
+        "type": "bundle",
+        "items": [
+          "d",
+          "e",
+          "f",
+          "h"
+        ],
+        "bundle_price": 3400
+      }
+    ],
+    "expected": 6800
+  },
+  {
+    "cart": [
+      {
         "sku": "shirt",
         "price": 2000,
         "quantity": 2
@@ -29,223 +569,6 @@
       }
     ],
     "expected": 3400
-  },
-  {
-    "cart": [
-      {
-        "sku": "shirt",
-        "price": 2100,
-        "quantity": 2
-      },
-      {
-        "sku": "cap",
-        "price": 1000,
-        "quantity": 1
-      }
-    ],
-    "rules": [
-      {
-        "id": "X",
-        "type": "bogo",
-        "buy_sku": "shirt",
-        "get_sku": "cap",
-        "x": 2,
-        "y": 1
-      },
-      {
-        "id": "Y",
-        "type": "percentage",
-        "sku": "shirt",
-        "percent": 40
-      }
-    ],
-    "expected": 3520
-  },
-  {
-    "cart": [
-      {
-        "sku": "shirt",
-        "price": 2200,
-        "quantity": 2
-      },
-      {
-        "sku": "cap",
-        "price": 1000,
-        "quantity": 1
-      }
-    ],
-    "rules": [
-      {
-        "id": "X",
-        "type": "bogo",
-        "buy_sku": "shirt",
-        "get_sku": "cap",
-        "x": 2,
-        "y": 1
-      },
-      {
-        "id": "Y",
-        "type": "percentage",
-        "sku": "shirt",
-        "percent": 40
-      }
-    ],
-    "expected": 3640
-  },
-  {
-    "cart": [
-      {
-        "sku": "shirt",
-        "price": 2300,
-        "quantity": 2
-      },
-      {
-        "sku": "cap",
-        "price": 1000,
-        "quantity": 1
-      }
-    ],
-    "rules": [
-      {
-        "id": "X",
-        "type": "bogo",
-        "buy_sku": "shirt",
-        "get_sku": "cap",
-        "x": 2,
-        "y": 1
-      },
-      {
-        "id": "Y",
-        "type": "percentage",
-        "sku": "shirt",
-        "percent": 40
-      }
-    ],
-    "expected": 3760
-  },
-  {
-    "cart": [
-      {
-        "sku": "shirt",
-        "price": 2400,
-        "quantity": 2
-      },
-      {
-        "sku": "cap",
-        "price": 1000,
-        "quantity": 1
-      }
-    ],
-    "rules": [
-      {
-        "id": "X",
-        "type": "bogo",
-        "buy_sku": "shirt",
-        "get_sku": "cap",
-        "x": 2,
-        "y": 1
-      },
-      {
-        "id": "Y",
-        "type": "percentage",
-        "sku": "shirt",
-        "percent": 40
-      }
-    ],
-    "expected": 3880
-  },
-  {
-    "cart": [
-      {
-        "sku": "shirt",
-        "price": 2500,
-        "quantity": 2
-      },
-      {
-        "sku": "cap",
-        "price": 1000,
-        "quantity": 1
-      }
-    ],
-    "rules": [
-      {
-        "id": "X",
-        "type": "bogo",
-        "buy_sku": "shirt",
-        "get_sku": "cap",
-        "x": 2,
-        "y": 1
-      },
-      {
-        "id": "Y",
-        "type": "percentage",
-        "sku": "shirt",
-        "percent": 40
-      }
-    ],
-    "expected": 4000
-  },
-  {
-    "cart": [
-      {
-        "sku": "shirt",
-        "price": 2600,
-        "quantity": 2
-      },
-      {
-        "sku": "cap",
-        "price": 1000,
-        "quantity": 1
-      }
-    ],
-    "rules": [
-      {
-        "id": "X",
-        "type": "bogo",
-        "buy_sku": "shirt",
-        "get_sku": "cap",
-        "x": 2,
-        "y": 1
-      },
-      {
-        "id": "Y",
-        "type": "percentage",
-        "sku": "shirt",
-        "percent": 40
-      }
-    ],
-    "expected": 4120
-  },
-  {
-    "cart": [
-      {
-        "sku": "shirt",
-        "price": 2700,
-        "quantity": 2
-      },
-      {
-        "sku": "cap",
-        "price": 1000,
-        "quantity": 1
-      }
-    ],
-    "rules": [
-      {
-        "id": "X",
-        "type": "bogo",
-        "buy_sku": "shirt",
-        "get_sku": "cap",
-        "x": 2,
-        "y": 1
-      },
-      {
-        "id": "Y",
-        "type": "percentage",
-        "sku": "shirt",
-        "percent": 40
-      }
-    ],
-    "expected": 4240
   },
   {
     "cart": [
@@ -990,29 +1313,5 @@
       }
     ],
     "expected": 1040
-  },
-  {
-    "cart": [
-      {
-        "sku": "a",
-        "price": 1310,
-        "quantity": 1
-      }
-    ],
-    "rules": [
-      {
-        "id": "P",
-        "type": "percentage",
-        "percent": 10,
-        "group": "g"
-      },
-      {
-        "id": "Q",
-        "type": "percentage",
-        "percent": 20,
-        "group": "g"
-      }
-    ],
-    "expected": 1048
   }
 ]

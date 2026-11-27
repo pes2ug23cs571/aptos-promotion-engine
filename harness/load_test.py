@@ -7,7 +7,11 @@ async def main():
         base=os.getenv('API1_URL','http://localhost:8001'); other=os.getenv('API2_URL','http://localhost:8002')
         stages={}
         rules=[{'id':f'r{i}','type':'fixed','sku':f'irrelevant{i}','amount':1} for i in range(499)]+[{'id':'offer','type':'once_30_days','amount':100}]
-        (await c.post(base+'/rules/publish',json={'rules':rules})).raise_for_status()
+        r=await c.post(base+'/rules/publish',json={'rules':rules}); r.raise_for_status(); old=r.json()['version']
+        new_rules=[*rules[:-1],{**rules[-1],'amount':200}]
+        async def publish_midload():
+            await asyncio.sleep(2.5)
+            r=await c.post(other+'/rules/publish',json={'rules':new_rules}); r.raise_for_status(); return r.json()['version']
         cart={'customer':f'load-{time.time_ns()}','lines':[{'sku':f'p{i}','price':1000,'quantity':1} for i in range(30)]}
         async def quote(i):
             t=time.perf_counter(); r=await c.post((base if i%2 else other)+'/quotes',json=cart); r.raise_for_status(); result=r.json(); check(result)
@@ -16,14 +20,22 @@ async def main():
                     name,value=entry.split(";dur="); stages.setdefault(name,[]).append(float(value))
             return (time.perf_counter()-t)*1000,result
         start=time.perf_counter(); tasks=[]
+        publication=asyncio.create_task(publish_midload())
         for i in range(1000):
             tasks.append(asyncio.create_task(quote(i)))
             await asyncio.sleep(max(0,start+(i+1)/200-time.perf_counter()))
-        rows=await asyncio.gather(*tasks); lat=sorted(x[0] for x in rows)
-        print('p95 ms',lat[949], 'achieved rps',len(rows)/(time.perf_counter()-start))
+        rows=await asyncio.gather(*tasks); elapsed=time.perf_counter()-start; new=await publication; lat=sorted(x[0] for x in rows)
+        print('p95 ms',lat[949], 'achieved rps',len(rows)/elapsed)
         for name,values in stages.items():
             print(name, 'p95 ms', sorted(values)[(95*len(values)+99)//100-1])
-        assert all(x[1]['trace']==rows[0][1]['trace'] for x in rows)
+        references={}
+        for _,q in rows:
+            v=q['trace']['version']; assert v in (old,new)
+            assert q['final_total']==30000-(100 if v==old else 200)
+            assert q['trace']==references.setdefault(v,q['trace'])
+        assert set(references)=={old,new}, 'Both versions must be observed'
+        print('Mid-load publication checks passed')
+        print('Performance target:', 'PASS' if lat[949]<50 and len(rows)/elapsed>=200 else 'NOT MET')
         async def redeem(i):
             r=await c.post((base if i%2 else other)+'/redeem',json={'quote_id':rows[i][1]['id']}); r.raise_for_status(); return r.json()
         # Keep all 200 requests concurrent; report transport failures explicitly.

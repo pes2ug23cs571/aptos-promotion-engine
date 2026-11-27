@@ -5,3 +5,5 @@ CREATE TABLE claims(customer TEXT,rule TEXT,claimed_at TIMESTAMPTZ NOT NULL,PRIM
 CREATE TABLE orders(quote_id TEXT PRIMARY KEY REFERENCES quotes(id),result JSONB NOT NULL,redeemed_at TIMESTAMPTZ);
 CREATE INDEX orders_redeemed_at_idx ON orders(redeemed_at);
 CREATE TABLE refunds(quote_id TEXT REFERENCES orders(quote_id),line INTEGER,quantity INTEGER,amount BIGINT);
+
+CREATE INDEX quotes_customer_idx ON quotes ((context->>'customer'));

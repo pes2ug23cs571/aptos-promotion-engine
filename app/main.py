@@ -6,26 +6,32 @@ from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 from threading import Lock
 from collections import OrderedDict
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, AsyncConnectionPool
+from starlette.concurrency import run_in_threadpool
 from psycopg.types.json import Jsonb
 from app.pricing import price, CompiledRules
+from app.pricing_legacy import price as legacy_price
 from app.validation import validate_rules
 from app.simulation import simulate
 
 DSN=os.getenv('DATABASE_URL','postgresql://pricing:pricing@localhost:5432/pricing')
 pool = ConnectionPool(DSN, min_size=2, max_size=12, open=False)
+quote_pool = AsyncConnectionPool(DSN, min_size=2, max_size=16, open=False)
 
 @asynccontextmanager
 async def lifespan(app):
     pool.open(wait=True)
+    await quote_pool.open(wait=True)
     try:
         # Serialize the additive migration across both replicas.
         with pool.connection() as c:
             c.execute("SELECT pg_advisory_xact_lock(12)")
             c.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS redeemed_at TIMESTAMPTZ")
             c.execute("CREATE INDEX IF NOT EXISTS orders_redeemed_at_idx ON orders(redeemed_at)")
+            c.execute("CREATE INDEX IF NOT EXISTS quotes_customer_idx ON quotes ((context->>'customer'))")
         yield
     finally:
+        await quote_pool.close()
         pool.close()
 
 app = FastAPI(title='Promotion and Pricing Engine', lifespan=lifespan)
@@ -78,26 +84,42 @@ def publish(body:Publish):
         c.execute('SELECT pg_advisory_xact_lock(1)')
         v=c.execute('INSERT INTO versions(rules) VALUES (%s) RETURNING id',(Jsonb(body.rules),)).fetchone()[0]
     return {'version':v}
+def month_start(now):
+    return now.replace(day=1,hour=0,minute=0,second=0,microsecond=0)
+
+VISIT_SQL = "SELECT count(*) + 1 FROM orders o JOIN quotes q ON q.id=o.quote_id WHERE q.context->>'customer'=%s AND o.redeemed_at >= %s AND o.redeemed_at <= %s"
+
+async def async_rules(c, version):
+    with cache_lock:
+        if version in cache:
+            cache.move_to_end(version)
+            return cache[version]
+    row = await (await c.execute('SELECT rules FROM versions WHERE id=%s',(version,))).fetchone()
+    rules = CompiledRules(row[0])
+    with cache_lock:
+        cache[version] = rules
+        if len(cache)>32: cache.popitem(last=False)
+    return rules
+
 @app.post('/quotes')
-def quote(body:Cart):
+async def quote(body:Cart):
     started=time.perf_counter()
     cart=[l.model_dump() for l in body.lines]; now=datetime.now(timezone.utc)
-    with db() as c:
-        v,blocked=c.execute(
+    async with quote_pool.connection() as c:
+        v,blocked,visits=await (await c.execute(
             "SELECT (SELECT id FROM versions ORDER BY id DESC LIMIT 1), "
-            "ARRAY(SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s)",
-            (body.customer,now-timedelta(days=30))).fetchone()
-        rules=version_rules(c,v)
+            "ARRAY(SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s), ("+VISIT_SQL+")",
+            (body.customer,now-timedelta(days=30),body.customer,month_start(now),now))).fetchone()
+        rules=await async_rules(c,v)
     snapshot=time.perf_counter()
-    result=price(cart,rules,v,body.visits,blocked); q=str(uuid.uuid4())
+    result=await run_in_threadpool(price,cart,rules,v,visits,blocked); q=str(uuid.uuid4())
     priced=time.perf_counter()
-    context={'cart':cart,'visits':body.visits,'blocked':blocked,'customer':body.customer}
-    # Serialize once for the audit record; reuse the same JSON for the response.
+    context={'cart':cart,'visits':visits,'blocked':blocked,'customer':body.customer,'optimizer':2,'server_visits':True}
     encoded=json.dumps(result,ensure_ascii=False,separators=(',',':'))
     payload='{"id":'+json.dumps(q)+','+encoded[1:]
     serialized=time.perf_counter()
-    with db() as c:
-        c.execute('INSERT INTO quotes VALUES (%s,%s,%s,%s::jsonb)',(q,v,Jsonb(context),encoded))
+    async with quote_pool.connection() as c:
+        await c.execute('INSERT INTO quotes VALUES (%s,%s,%s,%s::jsonb)',(q,v,Jsonb(context),encoded))
     persisted=time.perf_counter()
     timing=', '.join(f'{name};dur={(end-begin)*1000:.3f}' for name,begin,end in (
         ('snapshot',started,snapshot),('pricing',snapshot,priced),
@@ -111,7 +133,7 @@ def load(c,q):
 @app.get('/quotes/{q}/replay')
 def replay(q:str):
     with db() as c: v,ctx,old,rules=load(c,q)
-    return {'id':q,**price(ctx['cart'],rules,v,ctx['visits'],ctx['blocked'])}
+    return {'id':q,**(price if ctx.get('optimizer') == 2 else legacy_price)(ctx['cart'],rules,v,ctx['visits'],ctx['blocked'])}
 @app.post('/redeem')
 def redeem(body:Redeem):
     with db() as c:
@@ -122,7 +144,8 @@ def redeem(body:Redeem):
         existing=c.execute('SELECT result FROM orders WHERE quote_id=%s',(body.quote_id,)).fetchone()
         if existing: return existing[0]
         blocked=[r[0] for r in c.execute('SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s',(customer,now-timedelta(days=30)))]
-        result=price(ctx['cart'],rules,v,ctx['visits'],blocked)
+        visits=c.execute(VISIT_SQL,(customer,month_start(now),now)).fetchone()[0] if ctx.get('server_visits') else ctx['visits']
+        result=(price if ctx.get('optimizer') == 2 else legacy_price)(ctx['cart'],rules,v,visits,blocked)
         restricted={r['id'] for r in rules if r['type']=='once_30_days'}
         claimed=sorted(restricted & {a['rule'] for a in result['trace']['applied']})
         for rid in claimed: c.execute('INSERT INTO claims VALUES (%s,%s,%s) ON CONFLICT(customer,rule) DO UPDATE SET claimed_at=excluded.claimed_at',(customer,rid,now))
