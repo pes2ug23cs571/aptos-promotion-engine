@@ -12,11 +12,12 @@ from psycopg.types.json import Jsonb
 from app.pricing import price, CompiledRules
 from app.pricing_legacy import price as legacy_price
 from app.validation import validate_rules
+from app.quote_cache import _encoded, quote_key
 from app.simulation import simulate
 
 DSN=os.getenv('DATABASE_URL','postgresql://pricing:pricing@localhost:5432/pricing')
-pool = ConnectionPool(DSN, min_size=2, max_size=12, open=False)
-quote_pool = AsyncConnectionPool(DSN, min_size=2, max_size=16, open=False)
+pool = ConnectionPool(DSN, min_size=2, max_size=8, open=False)
+quote_pool = AsyncConnectionPool(DSN, min_size=2, max_size=12, open=False)
 
 @asynccontextmanager
 async def lifespan(app):
@@ -106,16 +107,23 @@ async def quote(body:Cart):
     started=time.perf_counter()
     cart=[l.model_dump() for l in body.lines]; now=datetime.now(timezone.utc)
     async with quote_pool.connection() as c:
-        v,blocked,visits=await (await c.execute(
+        v,blocked=await (await c.execute(
             "SELECT (SELECT id FROM versions ORDER BY id DESC LIMIT 1), "
-            "ARRAY(SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s), ("+VISIT_SQL+")",
-            (body.customer,now-timedelta(days=30),body.customer,month_start(now),now))).fetchone()
+            "ARRAY(SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s)",
+            (body.customer,now-timedelta(days=30)))).fetchone()
         rules=await async_rules(c,v)
+        # Visit count cannot affect pricing unless this immutable version has an nth-visit rule.
+        visits=0
+        if rules.needs_visits:
+            visits=(await (await c.execute(VISIT_SQL,(body.customer,month_start(now),now))).fetchone())[0]
     snapshot=time.perf_counter()
-    result=await run_in_threadpool(price,cart,rules,v,visits,blocked); q=str(uuid.uuid4())
+    key=quote_key(cart,rules,v,visits,blocked)
+    encoded=_encoded.peek(key)
+    if encoded is None:
+        encoded=await run_in_threadpool(_encoded,*key)
+    q=str(uuid.uuid4())
     priced=time.perf_counter()
     context={'cart':cart,'visits':visits,'blocked':blocked,'customer':body.customer,'optimizer':2,'server_visits':True}
-    encoded=json.dumps(result,ensure_ascii=False,separators=(',',':'))
     payload='{"id":'+json.dumps(q)+','+encoded[1:]
     serialized=time.perf_counter()
     async with quote_pool.connection() as c:

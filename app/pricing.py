@@ -1,6 +1,7 @@
 """Exact search over eligible promotion applications; money is integer cents."""
 
 from itertools import combinations, product
+import json
 
 
 def allocate(amount, weights):
@@ -31,7 +32,10 @@ def allocate(amount, weights):
 class CompiledRules(tuple):
     """Sorted immutable-version rule sequence (rule dictionaries are read-only by convention)."""
     def __new__(cls, rules):
-        return super().__new__(cls, sorted(rules, key=lambda r: r["id"]))
+        obj = super().__new__(cls, sorted(rules, key=lambda r: r["id"]))
+        obj.needs_visits = any(r["type"] == "nth_visit" for r in obj)
+        obj.cache_key = json.dumps(obj, sort_keys=True, separators=(",", ":"))
+        return obj
 
 
 def price(cart, rules, version=1, visits=0, blocked=()):

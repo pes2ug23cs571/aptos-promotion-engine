@@ -3,6 +3,8 @@ import httpx
 from harness.invariant_checker import check
 
 async def main():
+    rate=float(os.getenv("OFFERED_RPS", "200"))
+    if rate <= 0: raise ValueError("OFFERED_RPS must be positive")
     async with httpx.AsyncClient(timeout=60,limits=httpx.Limits(max_connections=100,max_keepalive_connections=100,keepalive_expiry=30)) as c:
         base=os.getenv('API1_URL','http://localhost:8001'); other=os.getenv('API2_URL','http://localhost:8002')
         stages={}
@@ -10,11 +12,11 @@ async def main():
         r=await c.post(base+'/rules/publish',json={'rules':rules}); r.raise_for_status(); old=r.json()['version']
         new_rules=[*rules[:-1],{**rules[-1],'amount':200}]
         async def publish_midload():
-            await asyncio.sleep(2.5)
+            await asyncio.sleep(500/rate)
             r=await c.post(other+'/rules/publish',json={'rules':new_rules}); r.raise_for_status(); return r.json()['version']
         cart={'customer':f'load-{time.time_ns()}','lines':[{'sku':f'p{i}','price':1000,'quantity':1} for i in range(30)]}
         async def quote(i):
-            t=time.perf_counter(); r=await c.post((base if i%2 else other)+'/quotes',json=cart); r.raise_for_status(); result=r.json(); check(result)
+            t=start+i/rate; r=await c.post((base if i%2 else other)+'/quotes',json=cart); r.raise_for_status(); result=r.json(); check(result)
             for entry in r.headers.get("Server-Timing", "").split(", "):
                 if ";dur=" in entry:
                     name,value=entry.split(";dur="); stages.setdefault(name,[]).append(float(value))
@@ -23,9 +25,10 @@ async def main():
         publication=asyncio.create_task(publish_midload())
         for i in range(1000):
             tasks.append(asyncio.create_task(quote(i)))
-            await asyncio.sleep(max(0,start+(i+1)/200-time.perf_counter()))
+            await asyncio.sleep(max(0,start+(i+1)/rate-time.perf_counter()))
         rows=await asyncio.gather(*tasks); elapsed=time.perf_counter()-start; new=await publication; lat=sorted(x[0] for x in rows)
-        print('p95 ms',lat[949], 'achieved rps',len(rows)/elapsed)
+        print('offered rps',rate,'p95 ms',lat[949], 'achieved rps',len(rows)/elapsed)
+        print('Latency includes scheduling delay; throughput includes drain time')
         for name,values in stages.items():
             print(name, 'p95 ms', sorted(values)[(95*len(values)+99)//100-1])
         references={}
