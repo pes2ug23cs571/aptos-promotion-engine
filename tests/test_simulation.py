@@ -43,3 +43,32 @@ def test_simulation_read_only():
     post(a,'/rules/publish',{'rules':[RULE]})
     new=post(b,'/quotes',cart)
     assert post(a,'/redeem',{'quote_id':new['id']})['claimed']==['draft']
+
+
+def test_simulation_reconstructs_visits_and_resets_at_utc_month_boundary():
+    rule = {'id':'second','type':'nth_visit','nth':2,'amount':200}
+    at = datetime(2026,11,30,23,59,tzinfo=timezone.utc)
+    rows = [('a',at,CTX,{'final_total':1000}),
+            ('b',at+timedelta(minutes=1),CTX,{'final_total':1000}),
+            ('c',at+timedelta(minutes=2),CTX,{'final_total':1000})]
+    result = simulate(rows,[rule],prior_visits=[('c',2026,11,1)])
+    assert [o['draft_total'] for o in result['orders']] == [800,1000,800]
+
+
+@pytest.mark.skipif(os.getenv('RUN_INTEGRATION') != '1',reason='Requires Compose')
+def test_simulation_counts_orders_before_window_even_without_live_visit_rules():
+    a=os.getenv('API1_URL','http://localhost:8001')
+    def post(path,body):
+        r=httpx.post(a+path,json=body,timeout=30); r.raise_for_status(); return r.json()
+    post('/rules/publish',{'rules':[]})
+    cart={'customer':str(uuid.uuid4()),'lines':CTX['cart']}
+    post('/redeem',{'quote_id':post('/quotes',cart)['id']})
+    start=datetime.now(timezone.utc)
+    q=post('/quotes',cart)
+    post('/redeem',{'quote_id':q['id']})
+    end=datetime.now(timezone.utc)
+    if (start.year,start.month)!=(end.year,end.month):
+        pytest.skip('UTC month changed during test')
+    result=post('/rules/simulate',{'rules':[{'id':'second','type':'nth_visit','nth':2,'amount':200}], 'start':start.isoformat(),'end':end.isoformat()})
+    row=next(o for o in result['orders'] if o['quote_id']==q['id'])
+    assert row['draft_total']==800

@@ -198,6 +198,7 @@ def simulate_rules(body: SimulationRequest):
         c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         rows = c.execute('SELECT o.quote_id,o.redeemed_at,q.context,o.result FROM orders o JOIN quotes q ON q.id=o.quote_id WHERE o.redeemed_at >= %s AND o.redeemed_at < %s', (start,end)).fetchall()
         prior = c.execute("SELECT q.context->>'customer', r.rule, max(o.redeemed_at) FROM orders o JOIN quotes q ON q.id=o.quote_id CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(o.result->'claimed','[]'::jsonb)) AS r(rule) WHERE o.redeemed_at >= %s AND o.redeemed_at < %s GROUP BY 1,2", (start-timedelta(days=30),start)).fetchall()
+        prior_visits = c.execute("SELECT q.context->>'customer', EXTRACT(YEAR FROM o.redeemed_at AT TIME ZONE 'UTC')::int, EXTRACT(MONTH FROM o.redeemed_at AT TIME ZONE 'UTC')::int, count(*) FROM orders o JOIN quotes q ON q.id=o.quote_id WHERE o.redeemed_at >= %s AND o.redeemed_at < %s GROUP BY 1,2,3", (month_start(start.astimezone(timezone.utc)),start)).fetchall()
         unknown = c.execute('SELECT count(*) FROM orders WHERE redeemed_at IS NULL').fetchone()[0]
     return {'start':start.isoformat(), 'end':end.isoformat(), 'undated_orders_excluded':unknown,
-            'draft_version':0, **simulate(rows,body.rules,prior)}
+            'draft_version':0, **simulate(rows,body.rules,prior,prior_visits)}
