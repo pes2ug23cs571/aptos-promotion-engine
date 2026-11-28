@@ -11,6 +11,11 @@ from starlette.concurrency import run_in_threadpool
 from psycopg.types.json import Jsonb
 from app.pricing import price, CompiledRules
 from app.pricing_legacy import price as legacy_price
+from app.pricing_v2 import price as v2_price
+
+def optimizer(ctx):
+    return {2: v2_price, 3: price}.get(ctx.get("optimizer"), legacy_price)
+
 from app.validation import validate_rules
 from app.quote_cache import _encoded, quote_key
 from app.simulation import simulate
@@ -123,7 +128,7 @@ async def quote(body:Cart):
         encoded=await run_in_threadpool(_encoded,*key)
     q=str(uuid.uuid4())
     priced=time.perf_counter()
-    context={'cart':cart,'visits':visits,'blocked':blocked,'customer':body.customer,'optimizer':2,'server_visits':True}
+    context={'cart':cart,'visits':visits,'blocked':blocked,'customer':body.customer,'optimizer':3,'server_visits':True}
     payload='{"id":'+json.dumps(q)+','+encoded[1:]
     serialized=time.perf_counter()
     async with quote_pool.connection() as c:
@@ -141,7 +146,7 @@ def load(c,q):
 @app.get('/quotes/{q}/replay')
 def replay(q:str):
     with db() as c: v,ctx,old,rules=load(c,q)
-    return {'id':q,**(price if ctx.get('optimizer') == 2 else legacy_price)(ctx['cart'],rules,v,ctx['visits'],ctx['blocked'])}
+    return {'id':q,**optimizer(ctx)(ctx['cart'],rules,v,ctx['visits'],ctx['blocked'])}
 @app.post('/redeem')
 def redeem(body:Redeem):
     with db() as c:
@@ -153,7 +158,7 @@ def redeem(body:Redeem):
         if existing: return existing[0]
         blocked=[r[0] for r in c.execute('SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s',(customer,now-timedelta(days=30)))]
         visits=c.execute(VISIT_SQL,(customer,month_start(now),now)).fetchone()[0] if ctx.get('server_visits') else ctx['visits']
-        result=(price if ctx.get('optimizer') == 2 else legacy_price)(ctx['cart'],rules,v,visits,blocked)
+        result=optimizer(ctx)(ctx['cart'],rules,v,visits,blocked)
         restricted={r['id'] for r in rules if r['type']=='once_30_days'}
         claimed=sorted(restricted & {a['rule'] for a in result['trace']['applied']})
         for rid in claimed: c.execute('INSERT INTO claims VALUES (%s,%s,%s) ON CONFLICT(customer,rule) DO UPDATE SET claimed_at=excluded.claimed_at',(customer,rid,now))

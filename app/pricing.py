@@ -87,6 +87,7 @@ def price(cart, rules, version=1, visits=0, blocked=()):
     candidates = []
     reasons = {}
     free_choices = {}
+    free_units = {}
 
     # --------------------------------------------------
     # STEP 2: Generate eligible promotion candidates
@@ -187,6 +188,7 @@ def price(cart, rules, version=1, visits=0, blocked=()):
                             ids = tuple(sorted(a + b))
                             saving = sum(prices[i] for i in b)
                             options.append((ids, saving))
+                            free_units.setdefault((rid, ids, saving), []).append((ordered, b))
                             if not r.get("stackable", False):
                                 free_choices.setdefault((rid, ids, saving), []).append((ordered, b))
             else:
@@ -194,6 +196,7 @@ def price(cart, rules, version=1, visits=0, blocked=()):
                     cheapest = sorted(a, key=lambda i: (prices[i], i))[:y]
                     saving = sum(prices[i] for i in cheapest)
                     options.append((a, saving))
+                    free_units.setdefault((rid, a, saving), []).append((tuple(cheapest), tuple(cheapest)))
 
         # ----------------------------------------------
         # Promotion 4: Bundle pricing
@@ -255,6 +258,20 @@ def price(cart, rules, version=1, visits=0, blocked=()):
 
         if len(candidates) == before:
             reasons[rid] = "not_eligible"
+
+    def application(rule, ids, nominal, remaining, mask):
+        if rule['type'] != 'bogo':
+            actual = min(nominal, sum(remaining[i] for i in ids))
+            return actual, discount_parts(rule, ids, actual, remaining)
+        choices = free_units[(rule['id'], ids, nominal)]
+        valid = [free for pool, free in choices
+                 if rule.get('stackable', False) or
+                 tuple(i for i in pool if not mask & (1 << i))[:len(free)] == free]
+        if not valid:
+            return 0, [0] * len(ids)
+        free = min(valid, key=lambda f: (-sum(remaining[i] for i in f), f))
+        parts = [remaining[i] if i in free else 0 for i in ids]
+        return sum(parts), parts
 
     # --------------------------------------------------
     # STEP 3: Sort promotion candidates
@@ -333,11 +350,11 @@ def price(cart, rules, version=1, visits=0, blocked=()):
                 choices = free_choices.get((r["id"], ids, nominal))
                 if choices and not any(tuple(i for i in pool if not mask & (1 << i))[:len(free)] == free for pool, free in choices):
                     continue
-                actual = min(nominal, sum(remaining[i] for i in ids))
+                actual, parts = application(r, ids, nominal, remaining, mask)
                 if not actual:
                     continue
                 rem = list(remaining)
-                for i, d in zip(ids, discount_parts(r, ids, actual, remaining)):
+                for i, d in zip(ids, parts):
                     rem[i] -= d
                 pending.append((taken | (1 << j), mask | bits if nonstack else mask,
                                 {**groups, **({group: r["id"]} if group else {})},
@@ -437,16 +454,12 @@ def price(cart, rules, version=1, visits=0, blocked=()):
                 continue
 
             # Prevent discounts exceeding remaining prices.
-            actual = min(
-                nominal,
-                sum(remaining[i] for i in ids)
-            )
+            actual, parts = application(r, ids, nominal, remaining, mask)
 
             if not actual:
                 continue
 
             # Allocate the discount across selected units.
-            parts = discount_parts(r, ids, actual, remaining)
 
             rem = list(remaining)
 
@@ -481,16 +494,14 @@ def price(cart, rules, version=1, visits=0, blocked=()):
     selected_rules = set()
     groups = {}
 
+    mask = 0
     for j in chosen:
 
         r, ids, nominal = candidates[j]
 
-        actual = min(
-            nominal,
-            sum(remaining[i] for i in ids)
-        )
-
-        parts = discount_parts(r, ids, actual, remaining)
+        actual, parts = application(r, ids, nominal, remaining, mask)
+        if not r.get("stackable", False):
+            mask |= candidate_bits[j]
 
         for i, d in zip(ids, parts):
             remaining[i] -= d
