@@ -1,0 +1,54 @@
+name: Aptos Diverse Performance Benchmark
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        rate: [200, 205]
+        trial: [1, 2]
+    env:
+      COMPOSE_PROJECT_NAME: aptos-diverse
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner resources
+        run: |
+          nproc
+          free -m
+          docker info
+      - name: Build and start
+        run: |
+          docker compose build
+          docker compose up -d
+          for port in 8001 8002; do
+            curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://localhost:$port/health
+          done
+      - name: Verify optimized runtime dependencies
+        run: docker compose exec -T api1 python -c "import uvloop, httptools; print(uvloop.__version__, httptools.__version__)"
+      - name: Run diverse benchmark
+        shell: bash
+        run: |
+          set -o pipefail
+          docker compose run --rm --no-deps -e OFFERED_RPS=${{ matrix.rate }} -e API1_URL=http://api1:8000 -e API2_URL=http://api2:8000 api1 python -m harness.load_test_diverse | tee benchmark.txt
+          grep -Fx 'Performance target: PASS' benchmark.txt
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diverse-results-${{ matrix.rate }}-trial-${{ matrix.trial }}
+          path: benchmark.txt
+          if-no-files-found: warn
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail=100
+      - name: Cleanup
+        if: always()
+        run: docker compose down -v
