@@ -1,0 +1,12 @@
+offered rps 200.0 p95 ms 185.93968799999772 achieved rps 198.78736933609053
+Two processes; latency includes scheduling delay; throughput includes drain time
+client_schedule p95 ms 16.460451999996906
+client_http p95 ms 179.67601700000557
+client_parse_check p95 ms 2.4339579999974603
+snapshot p95 ms 67.116
+pricing p95 ms 8.81
+serialize p95 ms 0.011
+persist p95 ms 68.659
+Mid-load publication and independent optimum checks passed
+Historical replay checks passed
+Performance target: NOT MET
