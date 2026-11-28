@@ -17,7 +17,7 @@ def optimizer(ctx):
     return {2: v2_price, 3: price}.get(ctx.get("optimizer"), legacy_price)
 
 from app.validation import validate_rules
-from app.quote_cache import _encoded, quote_key
+from app.quote_cache import _encoded, quote_key, encode_quote
 from app.simulation import simulate
 
 DSN=os.getenv('DATABASE_URL','postgresql://pricing:pricing@localhost:5432/pricing')
@@ -112,6 +112,7 @@ async def quote(body:Cart):
     started=time.perf_counter()
     cart=[l.model_dump() for l in body.lines]; now=datetime.now(timezone.utc)
     async with quote_pool.connection() as c:
+        await c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         v,blocked=await (await c.execute(
             "SELECT (SELECT id FROM versions ORDER BY id DESC LIMIT 1), "
             "ARRAY(SELECT rule FROM claims WHERE customer=%s AND claimed_at>%s)",
@@ -125,7 +126,7 @@ async def quote(body:Cart):
     key=quote_key(cart,rules,v,visits,blocked)
     encoded=_encoded.peek(key)
     if encoded is None:
-        encoded=await run_in_threadpool(_encoded,*key)
+        encoded=await run_in_threadpool(encode_quote,cart,rules,v,visits,blocked)
     q=str(uuid.uuid4())
     priced=time.perf_counter()
     context={'cart':cart,'visits':visits,'blocked':blocked,'customer':body.customer,'optimizer':3,'server_visits':True}

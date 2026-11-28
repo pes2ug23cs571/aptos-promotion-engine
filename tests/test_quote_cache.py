@@ -38,3 +38,16 @@ def test_fast_cache_lookup_and_visit_metadata():
     expected = encode_quote(cart,rules,1,0,[])
     assert _encoded.peek(key) == expected
     assert _encoded.peek(quote_key(cart,rules,1,0,['x'])) is None
+
+
+def test_cache_miss_reuses_compiled_rules(monkeypatch):
+    import app.quote_cache as cache
+    rules = CompiledRules([{'id':'x','type':'fixed','amount':100}])
+    cart = [{'sku':'a','price':1000,'quantity':1}]
+    original = cache.price
+    def checked(cart, supplied, version, visits, blocked):
+        assert supplied is rules
+        return original(cart, supplied, version, visits, blocked)
+    monkeypatch.setattr(cache, 'price', checked)
+    _encoded.cache_clear()
+    assert json.loads(encode_quote(cart,rules,1,0,[])) == price(cart,rules,1,0,[])

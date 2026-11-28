@@ -20,12 +20,12 @@ class PayloadCache:
                 return self.data[key]
         return None
 
-    def __call__(self, *key):
+    def __call__(self, *key, compiled=None):
         hit = self.peek(key)
         if hit is not None:
             return hit
         version, cart_json, visits, blocked, rules_json = key
-        result = json.dumps(price(json.loads(cart_json), json.loads(rules_json), version, visits, blocked), ensure_ascii=False, separators=(',', ':'))
+        result = json.dumps(price(json.loads(cart_json), compiled if compiled is not None else json.loads(rules_json), version, visits, blocked), ensure_ascii=False, separators=(',', ':'))
         with self.lock:
             self.misses += 1
             self.data[key] = result
@@ -51,4 +51,5 @@ def quote_key(cart, rules, version, visits, blocked):
             rules.cache_key if hasattr(rules, 'cache_key') else json.dumps(rules, sort_keys=True, separators=(',', ':')))
 
 def encode_quote(cart, rules, version, visits, blocked):
-    return _encoded(*quote_key(cart, rules, version, visits, blocked))
+    return _encoded(*quote_key(cart, rules, version, visits, blocked),
+                    compiled=rules if hasattr(rules, "cache_key") else None)
