@@ -51,6 +51,9 @@ jobs:
             -e API2_URL=http://api2:8000 \
             api1 python -m pytest -v
 
+      - name: Verify service restart recovery
+        run: python3 -m harness.recovery_test
+
       - name: Scan Docker image
         uses: aquasecurity/trivy-action@v0.36.0
         with:

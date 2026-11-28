@@ -1,7 +1,9 @@
 import os, uuid, json, time
 from datetime import datetime, timezone, timedelta
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import Response, JSONResponse
+from psycopg import OperationalError
+from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 from threading import Lock
@@ -21,8 +23,8 @@ from app.quote_cache import _encoded, quote_key, encode_quote
 from app.simulation import simulate
 
 DSN=os.getenv('DATABASE_URL','postgresql://pricing:pricing@localhost:5432/pricing')
-pool = ConnectionPool(DSN, min_size=2, max_size=8, open=False)
-quote_pool = AsyncConnectionPool(DSN, min_size=2, max_size=12, open=False)
+pool = ConnectionPool(DSN, min_size=2, max_size=8, open=False, check=ConnectionPool.check_connection, timeout=5)
+quote_pool = AsyncConnectionPool(DSN, min_size=2, max_size=12, open=False, check=AsyncConnectionPool.check_connection, timeout=5)
 
 @asynccontextmanager
 async def lifespan(app):
@@ -41,6 +43,13 @@ async def lifespan(app):
         pool.close()
 
 app = FastAPI(title='Promotion and Pricing Engine', lifespan=lifespan)
+
+@app.exception_handler(OperationalError)
+@app.exception_handler(PoolTimeout)
+async def database_unavailable(request, exc):
+    # Do not retry writes with an uncertain commit outcome.
+    return JSONResponse(status_code=503, content={'detail': 'Database temporarily unavailable'})
+
 
 def db():
     return pool.connection()
